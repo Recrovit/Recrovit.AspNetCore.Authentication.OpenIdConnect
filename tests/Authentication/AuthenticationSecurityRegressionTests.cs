@@ -10,6 +10,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.Net.Http.Headers;
 using Recrovit.AspNetCore.Authentication.OpenIdConnect.Authentication;
 using Recrovit.AspNetCore.Authentication.OpenIdConnect.Configuration;
 using Recrovit.AspNetCore.Authentication.OpenIdConnect.Tests.Testing;
@@ -193,6 +195,68 @@ public sealed class AuthenticationSecurityRegressionTests
     }
 
     [Fact]
+    public async Task LogoutEndpoint_DeletesStoredSessionAndExpiresAuthenticationCookie()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var user = CreateUserWithAbsoluteExpiry(DateTimeOffset.UtcNow.AddMinutes(30));
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            EnvironmentName = Environments.Development
+        });
+        builder.WebHost.UseTestServer();
+        builder.Configuration.AddInMemoryCollection(TestConfiguration.CreateBaseConfiguration());
+        builder.AddRecrovitOpenIdConnectInfrastructure();
+        builder.Services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, options =>
+        {
+            options.Configuration = new OpenIdConnectConfiguration
+            {
+                EndSessionEndpoint = "https://idp.example.com/connect/endsession"
+            };
+        });
+
+        await using var app = builder.Build();
+        app.UseRecrovitOpenIdConnectAuthentication();
+        app.MapOidcAuthenticationEndpoints();
+        app.MapGet("/__test/sign-in", async (HttpContext context, IDownstreamUserTokenStore tokenStore) =>
+        {
+            await tokenStore.StoreSessionTokenSetAsync(user, CreateStoredTokenEntry(user)!, context.RequestAborted);
+            await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, user);
+            return Results.NoContent();
+        });
+        MapAntiforgeryTokenEndpoint(app);
+        await app.StartAsync(cancellationToken);
+
+        using var client = app.GetTestClient();
+        client.BaseAddress = new Uri("https://localhost");
+        var authenticationCookie = await SignInAndGetCookieHeaderAsync(client);
+        await using (var scope = app.Services.CreateAsyncScope())
+        {
+            var sessionStore = scope.ServiceProvider.GetRequiredService<IOidcSessionStateStore>();
+            var session = await sessionStore.GetSessionStateAsync(user, cancellationToken);
+            Assert.Equal("refresh-token", session?.State.SessionTokens?.RefreshToken);
+        }
+
+        var tokens = await GetAntiforgeryTokensAsync(client, authenticationCookie);
+        using var request = CreateLogoutRequest("/", tokens with
+        {
+            CookieHeader = $"{authenticationCookie}; {tokens.CookieHeader}"
+        });
+        using var response = await client.SendAsync(request, cancellationToken);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        var deletedCookie = Assert.Single(
+            SetCookieHeaderValue.ParseList(response.Headers.GetValues(HeaderNames.SetCookie).ToArray()),
+            cookie => cookie.Name.Value == "__Host-Test");
+        Assert.Equal(0, deletedCookie.Value.Length);
+        Assert.Equal("/", deletedCookie.Path.Value);
+        Assert.True(deletedCookie.Expires < DateTimeOffset.UtcNow);
+
+        await using var verificationScope = app.Services.CreateAsyncScope();
+        var verifiedStore = verificationScope.ServiceProvider.GetRequiredService<IOidcSessionStateStore>();
+        Assert.Null(await verifiedStore.GetSessionStateAsync(user, cancellationToken));
+    }
+
+    [Fact]
     public async Task SessionEndpoint_ReturnsReauthenticationResponse_WhenTokenRefreshRequiresSignIn()
     {
         await using var app = await CreateSessionApplicationAsync(
@@ -348,11 +412,7 @@ public sealed class AuthenticationSecurityRegressionTests
                 return next(httpContext);
             });
         }
-        app.MapGet("/__test/antiforgery", (HttpContext httpContext, IAntiforgery antiforgery) =>
-        {
-            var tokens = antiforgery.GetAndStoreTokens(httpContext);
-            return Results.Json(new AntiforgeryTokenResponse(tokens.RequestToken!, tokens.FormFieldName, tokens.HeaderName));
-        });
+        MapAntiforgeryTokenEndpoint(app);
         app.MapOidcAuthenticationEndpoints();
 
         await app.StartAsync(TestContext.Current.CancellationToken);
@@ -436,9 +496,24 @@ public sealed class AuthenticationSecurityRegressionTests
         return app;
     }
 
-    private static async Task<AntiforgeryTokenResponse> GetAntiforgeryTokensAsync(HttpClient client)
+    private static void MapAntiforgeryTokenEndpoint(WebApplication app)
     {
-        using var response = await client.GetAsync("/__test/antiforgery", TestContext.Current.CancellationToken);
+        app.MapGet("/__test/antiforgery", (HttpContext httpContext, IAntiforgery antiforgery) =>
+        {
+            var tokens = antiforgery.GetAndStoreTokens(httpContext);
+            return Results.Json(new AntiforgeryTokenResponse(tokens.RequestToken!, tokens.FormFieldName, tokens.HeaderName));
+        });
+    }
+
+    private static async Task<AntiforgeryTokenResponse> GetAntiforgeryTokensAsync(HttpClient client, string? authenticationCookie = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/__test/antiforgery");
+        if (authenticationCookie is not null)
+        {
+            request.Headers.Add(HeaderNames.Cookie, authenticationCookie);
+        }
+
+        using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
         response.EnsureSuccessStatusCode();
 
         var tokens = await response.Content.ReadFromJsonAsync<AntiforgeryTokenResponse>(cancellationToken: TestContext.Current.CancellationToken);

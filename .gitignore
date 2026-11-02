@@ -427,7 +427,9 @@ FodyWeavers.xsd
 *.msm
 *.msp
 
+**/AGENTS.md*
+/.codex-logs
+/.agents/rgf-docs/guidelines.md
+
 **/appsettings.*.json
 src/Directory.Build.targets
-.github/copilot-instructions.md
-
