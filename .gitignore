@@ -433,3 +433,6 @@ FodyWeavers.xsd
 
 **/appsettings.*.json
 src/Directory.Build.targets
+
+# Local documentation junction to rgf-docs
+/rgf-docs/
