@@ -1,12 +1,16 @@
-# Release History
+# Changelog
 
-This file contains the release history for `Recrovit.AspNetCore.Authentication.OpenIdConnect`.
+All notable changes to `Recrovit.AspNetCore.Authentication.OpenIdConnect` are documented here. The format follows [Keep a Changelog 2.0.0](https://keepachangelog.com/en/2.0.0/), with versioned unreleased headings.
 
-## [10.3.0] - Unreleased
+## [10.4.0] - Unreleased
 
-### Other Changes
+### Added
 
-- Custom proxy integrations can reuse the registered browser-request protection evaluator and its decision result without duplicating Origin/Fetch Metadata rules; generic proxy antiforgery requirements are unchanged.
+- Expose `IDownstreamProxyRequestProtectionEvaluator` and `DownstreamProxyRequestProtectionEvaluation` so custom HTTP and WebSocket proxy integrations can reuse the built-in Origin and Fetch Metadata policy. Mark protected endpoints with `AsProxyEndpoint()` and validate antiforgery separately when the decision requires it. The generic proxy's existing protection requirements are unchanged.
+
+### Security
+
+- Fix an open redirect in the built-in login and logout endpoints by validating the return URL as an application-local path before and after normalization.
 
 ## [10.2.0] - 2026-08-14
 

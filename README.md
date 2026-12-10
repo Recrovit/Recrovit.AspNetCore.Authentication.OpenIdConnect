@@ -1,280 +1,40 @@
 # Recrovit.AspNetCore.Authentication.OpenIdConnect
-[![NuGet Version](https://img.shields.io/nuget/v/Recrovit.AspNetCore.Authentication.OpenIdConnect?label=Latest%20release)](https://www.nuget.org/packages/Recrovit.AspNetCore.Authentication.OpenIdConnect/)
 
-`Recrovit.AspNetCore.Authentication.OpenIdConnect` is a reusable ASP.NET Core host infrastructure package for applications that authenticate users with OpenID Connect and then need to keep a usable authenticated session for downstream API access.
+[![NuGet version](https://img.shields.io/nuget/v/Recrovit.AspNetCore.Authentication.OpenIdConnect)](https://www.nuget.org/packages/Recrovit.AspNetCore.Authentication.OpenIdConnect)
 
-It does more than wire up `AddOpenIdConnect`. The package combines cookie-based sign-in, OpenID Connect challenge handling, reusable authentication endpoints, downstream token storage and refresh, API-friendly authorization behavior, and host-level production safeguards into one consistent integration model.
+Add OpenID Connect sign-in, cookie-based sessions, and downstream API access to an ASP.NET Core host. Use the package in server-rendered applications, Blazor hosts, or backend-for-frontend applications that call APIs on behalf of signed-in users.
 
-## What Problem It Solves
+- Select an identity provider from configuration and authenticate the client with a secret or a certificate-backed `private_key_jwt` assertion.
+- Map built-in endpoints for sign-in, sign-out, session checks, and principal inspection.
+- Store user tokens outside the authentication cookie and refresh access tokens when the provider issues a usable refresh token.
+- Call downstream APIs from server code or map authenticated HTTP and WebSocket proxies. API and proxy authentication failures use `401` or `403` in place of interactive redirects.
+- Configure provider-specific downstream APIs, request-header allowlists, and browser request protection; signal reauthentication when the local session is no longer usable.
+- Integrate trusted forwarded headers, shared Data Protection, distributed token storage, and explicit production-readiness checks.
 
-ASP.NET Core hosts that rely on OpenID Connect often need the same set of behaviors at the same time:
+## Requirements and installation
 
-- sign users in with an external identity provider
-- keep a local authenticated session in a secure cookie
-- retain access to user tokens for later downstream API calls
-- refresh expired downstream access tokens without forcing a full sign-in every time
-- avoid redirect-based login behavior for API and proxy requests
-- keep production deployments safe when multiple instances share authentication state
+Use an ASP.NET Core host targeting .NET 10 (`net10.0`) and an OpenID Connect provider with a confidential web client that supports authorization code flow with PKCE. Serve the host over HTTPS so the browser can send the secure authentication cookie.
 
-This package exists to provide that combined host infrastructure as a reusable building block instead of having every application implement it independently.
-
-## Core Capabilities
-
-- Registers cookie authentication and OpenID Connect authentication with a configuration-driven active provider.
-- Exposes reusable authentication endpoints for login, logout, session validation, and current principal inspection.
-- Stores user token sets outside the authentication cookie after sign-in.
-- Provides downstream access tokens for authenticated users through `IDownstreamUserTokenProvider`.
-- Redirects handled OIDC callback failures such as canceled or access-denied sign-in flows to a safe application path instead of surfacing the raw callback error.
-- Provides reusable downstream HTTP proxy and transport/WebSocket proxy infrastructure for OIDC-enabled hosts.
-- Supports endpoint-level request header forwarding for downstream proxy routes through explicit string-based allowlists.
-- Refreshes expired access tokens through the provider's token endpoint when a refresh token is available.
-- Returns `401` and `403` for API-style and proxy requests instead of redirecting to an interactive login flow.
-- Clears local session state and signals reauthentication when a stored token set is no longer usable.
-- Supports forwarded headers and shared Data Protection configuration for reverse-proxy and multi-instance hosts.
-- Validates important configuration at startup, including provider selection and downstream scope consistency.
-
-## Benefits
-
-- Reduces repeated host setup code for OpenID Connect-based applications.
-- Keeps authentication cookies smaller and cleaner by removing saved tokens from cookie state.
-- Centralizes user token lifecycle handling instead of scattering refresh logic across services.
-- Makes backend and proxy endpoints behave like APIs instead of browser-only pages.
-- Gives hosts a built-in model for signaling that the user must authenticate again.
-- Helps prevent production misconfiguration by checking for shared cache and shared Data Protection key requirements.
-
-## Typical Use Cases
-
-- Server-rendered ASP.NET Core hosts that authenticate with an external OIDC identity provider.
-- Blazor or hybrid hosts that need reusable login/logout/session endpoints.
-- Applications that call one or more downstream APIs on behalf of the signed-in user.
-- Reverse-proxy or server-proxy architectures where redirect-based unauthorized behavior is undesirable for API calls.
-- BFF-style or server-proxy hosts that proxy downstream APIs and realtime transport endpoints through the authenticated host.
-- Multi-instance deployments where authentication state must remain valid across nodes.
-
-
-# Using Recrovit.AspNetCore.Authentication.OpenIdConnect
-
-`Recrovit.AspNetCore.Authentication.OpenIdConnect` is intended for ASP.NET Core hosts that need interactive OpenID Connect sign-in together with reusable session management and downstream API token handling.
-
-Use it when your host application must:
-
-- authenticate users with an external OIDC provider
-- keep a local cookie-based session
-- call downstream APIs on behalf of the signed-in user
-- proxy downstream HTTP or transport-style endpoints through the authenticated host
-- refresh expired access tokens by using a stored refresh token
-- return `401` and `403` for API or proxy requests instead of redirecting to a login page
-
-## Minimal Host Integration
-
-Register the infrastructure during application startup:
-
-```csharp
-using Recrovit.AspNetCore.Authentication.OpenIdConnect.Configuration;
-
-var builder = WebApplication.CreateBuilder(args);
-
-var enforceProductionReadiness = builder.IsRecrovitOpenIdConnectProductionReadinessEnforced();
-if (enforceProductionReadiness)
-{
-    // Configure host-level production-grade dependencies before registering the package.
-}
-
-builder.AddRecrovitOpenIdConnectInfrastructure();
-
-var app = builder.Build();
-
-app.UseRecrovitOpenIdConnectForwardedHeaders();
-app.UseRecrovitOpenIdConnectStatusCodePagesWithReExecute("/not-found", null, true);
-app.UseRecrovitOpenIdConnectAuthentication();
-app.UseRecrovitOpenIdConnectProxyTransports();
-
-app.MapRecrovitOpenIdConnectEndpoints();
-
-app.Run();
+```sh
+dotnet add package Recrovit.AspNetCore.Authentication.OpenIdConnect
 ```
 
-The package-level integration surface is built around these extension methods:
+NuGet requires acceptance of the [LGPL-2.1-or-later license](https://licenses.nuget.org/LGPL-2.1-or-later).
 
-- `AddRecrovitOpenIdConnectInfrastructure`
-- `UseRecrovitOpenIdConnectForwardedHeaders`
-- `UseRecrovitOpenIdConnectStatusCodePagesWithReExecute`
-- `UseRecrovitOpenIdConnectAuthentication`
-- `UseRecrovitOpenIdConnectProxyTransports`
-- `MapRecrovitOpenIdConnectEndpoints`
+## Quick start
 
-`UseRecrovitOpenIdConnectAuthentication` also enables ASP.NET Core antiforgery middleware for the package endpoints. If you compose the middleware pipeline manually instead of using this helper, add `app.UseAntiforgery()` before mapping the built-in authentication endpoints.
-
-For production deployments, also replace the default in-memory distributed cache with a shared `IDistributedCache` implementation. A SQL Server example is included later in this document.
-
-## Configuration Structure
-
-The package reads its settings from the `Recrovit:OpenIdConnect` root section.
-
-### `Recrovit:OpenIdConnect:Host`
-
-Bound to `OidcAuthenticationOptions`.
-
-Key responsibilities:
-
-- defines the authentication cookie name
-- defines the base path for the built-in authentication endpoints
-- defines the safe redirect path used when a handled OIDC remote callback failure returns to the host
-- optionally names a downstream API that should be used to validate whether the current session is still usable
-- defines the browser-origin and antiforgery protection policy for generic downstream proxy requests through `DownstreamProxyRequestProtection`
-
-### `Recrovit:OpenIdConnect:Provider`
-
-Selects the active provider name. The package requires this value and uses it to resolve the concrete provider configuration from `Providers:<name>`.
-
-### `Recrovit:OpenIdConnect:Providers:<name>`
-
-Bound to `OidcProviderOptions`.
-
-Key responsibilities:
-
-- identity provider authority
-- OIDC client credentials and certificate-based client authentication
-- token endpoint refresh timeout
-- callback and sign-out paths
-- extra login and identity scopes
-- UserInfo loading behavior
-- HTTPS metadata enforcement
-
-### `Recrovit:OpenIdConnect:DownstreamApis`
-
-Loaded into `DownstreamApiCatalog` as named `DownstreamApiDefinition` entries.
-
-Each downstream API definition describes:
-
-- `BaseUrl`
-- `Scopes`
-- `ForwardedRequestHeaders`
-- `ForwardedResponseHeaders`
-- `IncludeDefaultForwardedRequestHeaders`
-- `RelativePath`
-- `Disabled`
-
-The catalog is used both for validation and for runtime token access.
-
-At sign-in, the package automatically unions every configured downstream API scope with `Provider:Scopes` so the initial consent surface already covers all configured APIs.
-
-Provider-specific overrides can also be configured under `Recrovit:OpenIdConnect:Providers:<provider>:DownstreamApis`.
-
-Precedence rules:
-
-- the shared `DownstreamApis` section provides the base definition
-- provider-specific entries override only the fields they define
-- provider-specific `Scopes` replaces the shared scope list when the section is present
-- provider-specific `ForwardedRequestHeaders` and `ForwardedResponseHeaders` replace the shared list when the section is present
-- `Disabled: true` removes the downstream API from the effective catalog entirely
-
-Each downstream API definition also supports:
-
-- `Disabled`
-
-Header forwarding defaults:
-
-- the proxy forwards these request headers by default: `Accept`, `Accept-Language`, `Accept-Encoding`, `If-None-Match`, `If-Modified-Since`
-- `IncludeDefaultForwardedRequestHeaders` defaults to `true`
-- set `IncludeDefaultForwardedRequestHeaders: false` to opt out per API
-- there is no wildcard forwarding
-- request headers such as `Authorization`, `Proxy-Authorization`, `Cookie`, `Host`, `Forwarded`, `X-Forwarded-*`, `X-Real-IP`, `Content-Length`, hop-by-hop headers, and `Connection`-declared headers are never forwarded even if configured
-- `ForwardedResponseHeaders` extends a built-in safe response allowlist; host-owned CORS and security headers are always suppressed
-
-## Downstream API Proxy Endpoints
-
-When a host needs to expose configured downstream APIs through the authenticated application, the package can map generic proxy endpoints for every entry in `Recrovit:OpenIdConnect:DownstreamApis`.
-
-Register the endpoints with:
-
-```csharp
-using Recrovit.AspNetCore.Authentication.OpenIdConnect.Proxy;
-
-app.MapDownstreamApiProxyEndpoints();
-```
-
-Hosts can also configure immutable per-API claim-header mappings when the endpoints are mapped:
-
-```csharp
-using System.Security.Claims;
-using Recrovit.AspNetCore.Authentication.OpenIdConnect.Proxy;
-
-app.MapDownstreamApiProxyEndpoints(options =>
-{
-    options.ForApi("UserInfoApi")
-        .ForwardFirstClaimHeader("X-User-Id", ClaimTypes.NameIdentifier, "sub")
-        .ForwardClaimValuesHeader("X-User-Roles", ClaimTypes.Role);
-});
-```
-
-Hosts can also extend the forwarded incoming request-header allowlist per mapped downstream API:
-
-```csharp
-using Recrovit.AspNetCore.Authentication.OpenIdConnect.Proxy;
-
-app.MapDownstreamApiProxyEndpoints(options =>
-{
-    options.ForApi("UserInfoApi")
-        .ForwardRequestHeaders("X-Correlation-ID", "X-Client-Version");
-});
-```
-
-For custom proxy routes that still use `DownstreamProxyEndpointExecutor.ProxyHttpAsync(...)` or `IDownstreamTransportProxyClient`, the same built-in request-header allowlist can be applied directly on the endpoint:
-
-```csharp
-using Recrovit.AspNetCore.Authentication.OpenIdConnect.Configuration;
-
-app.MapGet("/custom/userinfo/{**path}", Handler)
-    .WithForwardedRequestHeaders("X-Correlation-ID")
-    .AsProxyEndpoint();
-```
-
-This maps a generic route pattern:
-
-- `/downstream/{apiName}`
-- `/downstream/{apiName}/{**path}`
-
-Behavior:
-
-- `apiName` is resolved from `DownstreamApiCatalog`
-- the downstream base URL, scopes, and configured `RelativePath` come from the matching `DownstreamApiDefinition`
-- the effective downstream proxy root is the configured `BaseUrl + RelativePath`
-- if `BaseUrl` already contains a path segment, that path remains part of the downstream root and is not replaced by the proxy route path
-- the route path after `/downstream/{apiName}` is appended only within that configured downstream root; attempts to escape it are rejected with `400 Bad Request`
-- the host acquires or refreshes the signed-in user's downstream access token through `IDownstreamUserTokenProvider`
-- the request is forwarded through the built-in downstream HTTP proxy infrastructure
-- the typed downstream proxy `HttpClient` does not auto-follow redirects and does not store downstream cookies
-- request headers are forwarded from the built-in default request-header set, plus any extra names listed in the matched API definition's `ForwardedRequestHeaders`
-- endpoint-level `ForwardRequestHeaders(...)` values extend that request-header allowlist only for the mapped downstream proxy endpoint
-- direct `WithForwardedRequestHeaders(...)` metadata applies the same allowlist behavior to custom proxy endpoints outside the generic `/downstream/{apiName}` pattern
-- server-generated claim headers remove any same-named client value before the authenticated user's claim-derived value is applied
-- downstream `Location` headers are rewritten back to the public proxy route only when the redirect target stays on the configured downstream origin and under the configured downstream root
-- cookie-authenticated downstream proxy requests are protected against cross-site browser initiation by default, and unsafe methods also require antiforgery validation
-- API-style authorization behavior is preserved, so unauthorized proxy requests return `401` or `403` instead of redirecting to login
-
-Security and forwarding notes:
-
-- endpoint-level request-header forwarding uses the same forbidden-header validation as configuration-based `ForwardedRequestHeaders`
-- request headers such as `Authorization`, `Cookie`, `Host`, `Forwarded`, `Proxy-Authorization`, `Content-Length`, hop-by-hop headers, and `Connection`-declared headers remain blocked even when explicitly requested
-- claim-derived protected headers still override spoofed incoming request-header values with the same name
-
-This capability is intentionally generic. It is useful for BFF-style hosts, server-proxy architectures, and any application that wants to expose downstream APIs through a cookie-authenticated OIDC host without re-implementing proxy routing.
-
-Example:
+In `appsettings.json`, select the provider and set its authority, client ID, and scopes.
 
 ```json
 {
   "Recrovit": {
     "OpenIdConnect": {
-      "DownstreamApis": {
-        "UserInfoApi": {
-          "BaseUrl": "https://graph.microsoft.com/",
-          "Scopes": [ "openid", "profile", "email", "User.Read" ],
-          "IncludeDefaultForwardedRequestHeaders": true,
-          "ForwardedRequestHeaders": [ "Accept", "If-None-Match" ],
-          "ForwardedResponseHeaders": [ "X-Trace-Id" ],
-          "RelativePath": "oidc/userinfo"
+      "Provider": "Main",
+      "Providers": {
+        "Main": {
+          "Authority": "https://idp.example.com",
+          "ClientId": "my-web-app",
+          "Scopes": ["openid", "profile"]
         }
       }
     }
@@ -282,74 +42,81 @@ Example:
 }
 ```
 
-With this configuration:
+Replace the example authority and client ID. Register `https://localhost:5001/signin-oidc` as the sign-in callback and `https://localhost:5001/signout-callback-oidc` as the post-logout callback if your provider requires one. To change the callback paths, set `CallbackPath` and `SignedOutCallbackPath` on the active provider and update its registered URLs to match.
 
-- `GET /downstream/UserInfoApi` forwards to the configured `RelativePath` for `UserInfoApi`
-- `GET /downstream/UserInfoApi/some/extra/path?x=1` appends `some/extra/path?x=1` after the configured route prefix
-- request bodies are forwarded for the supported HTTP methods, including `POST`, `PUT`, `PATCH`, and `DELETE`
+The default client authentication method, `ClientSecretPost`, requires a secret. For local development, store it with .NET user secrets.
 
-For example, if `BaseUrl` is `https://api.example.com/gateway` and `RelativePath` is `session/check`, the effective downstream root is `https://api.example.com/gateway/session/check`. Proxy route suffixes are appended under that root, and traversal-style inputs that would resolve outside it are rejected before any outbound request is created.
+```sh
+dotnet user-secrets init
+dotnet user-secrets set "Recrovit:OpenIdConnect:Providers:Main:ClientSecret" "<client-secret>"
+```
 
-Upgrade note for 10.2.0: downstream proxy path validation is stricter than earlier versions. The proxy route suffix cannot escape the effective `BaseUrl + RelativePath` root, and absolute paths, scheme-relative paths, dot-segment traversal, malformed percent-encoding, and multi-pass encoded traversal are rejected with `400 Bad Request`.
+For certificate-based client authentication, see [Client certificates](#client-certificates).
 
-### Downstream Proxy Request Protection
+### Host integration
 
-The generic downstream proxy protects browser HTTP requests and WebSocket handshakes against initiation from untrusted origins. Configure the policy under `Recrovit:OpenIdConnect:Host:DownstreamProxyRequestProtection`. Unsafe HTTP requests also require a valid antiforgery token.
+In `Program.cs`, register the infrastructure and map the endpoints. The following example brings together the host integration methods in their intended order. The minimal local sign-in scenario works without the commented-out optional calls; enable them as needed for your application.
 
-See [Downstream Proxy Request Protection](docs/proxy-request-protection.md) for configuration, Origin/Fetch Metadata rules, compatibility requirements and custom proxy integration.
+```csharp
+using Recrovit.AspNetCore.Authentication.OpenIdConnect.Configuration;
+using Recrovit.AspNetCore.Authentication.OpenIdConnect.Proxy;
 
-### `Recrovit:OpenIdConnect:TokenCache`
+var builder = WebApplication.CreateBuilder(args);
 
-Bound to `TokenCacheOptions`.
+// Register required production-grade dependencies before the OIDC infrastructure.
+// See Production deployment below for cache and Data Protection registration.
+builder.AddRecrovitOpenIdConnectInfrastructure();
 
-Key responsibilities:
+var app = builder.Build();
 
-- cache key prefix for encrypted stored user tokens
-- shared HMAC secret for deriving non-reversible session cache identifiers from provider, issuer, subject, and local session metadata
-- deployment mode, which declares whether refresh coordination is expected to remain single-instance or span multiple nodes
-- refresh skew, which controls how early token refresh starts before access token expiration
-- refresh lock lease duration for session-scoped refresh coordination
+app.UseRecrovitOpenIdConnectForwardedHeaders();
 
-`CacheKeyHmacSecret` is a compatibility default for local development only. Production deployments should always override it with a deployment-specific secret.
+// Optional: if the host provides a status-code page at /not-found.
+// app.UseRecrovitOpenIdConnectStatusCodePagesWithReExecute("/not-found", null, true);
 
-Use these rules for `CacheKeyHmacSecret`:
+app.UseRecrovitOpenIdConnectAuthentication();
 
-- generate it from at least 32 random bytes
-- keep one unique value per deployment
-- use the same value on every node of the same multi-instance deployment
-- prefer a unique value even for single-instance deployments
-- do not commit it to source control
-- load it from a secret store or from configuration backed by an environment variable such as `Recrovit__OpenIdConnect__TokenCache__CacheKeyHmacSecret`
+// Optional: enable WebSocket proxy transports before endpoint execution.
+// app.UseRecrovitOpenIdConnectProxyTransports();
 
-`DeploymentMode` defaults to `SingleInstance`.
+app.MapRecrovitOpenIdConnectEndpoints();
 
-- Use `SingleInstance` for development and simple one-node hosts that use the package defaults.
-- Use `MultiInstance` only when the host replaces both `IOidcSessionRefreshLockProvider` and `IOidcSessionStateStore`.
-- A multi-instance refresh lock provider must coordinate one authenticated session across nodes for the whole lease duration.
-- A multi-instance session state store must provide atomic cross-node compare-and-swap semantics for the complete session aggregate.
+// Optional: expose the configured downstream APIs through the generic proxy.
+// app.MapDownstreamApiProxyEndpoints();
 
-### `Recrovit:OpenIdConnect:Infrastructure`
+app.MapGet("/", () => "Signed in.").RequireAuthorization();
+app.Run();
+```
 
-Bound to `HostSecurityOptions`.
+- `IsRecrovitOpenIdConnectProductionReadinessEnforced()` lets the host decide whether to register its production-grade dependencies before calling `AddRecrovitOpenIdConnectInfrastructure()`. Follow the [Production deployment](#production-deployment) guidance when those checks are enforced.
+- `UseRecrovitOpenIdConnectForwardedHeaders()` enables forwarded-header processing only when configured. Place it before authentication, HTTPS redirection, and other middleware that depends on the public request scheme or authority.
+- If the application uses status-code page re-execution, use `UseRecrovitOpenIdConnectStatusCodePagesWithReExecute(...)` before authentication to exclude proxy traffic. Supply an error endpoint implemented by the host.
+- `UseRecrovitOpenIdConnectAuthentication()` installs authentication, authorization, and antiforgery middleware together with the package-specific handling of selected OIDC callback failures, absolute session expiration, and `OidcReauthenticationRequiredException` before the response starts. Calling only the standard ASP.NET Core middleware is not equivalent to this helper. If you compose the pipeline manually, preserve the required middleware order (including antiforgery before endpoint execution) and provide equivalent package-specific behavior.
+- Enable `UseRecrovitOpenIdConnectProxyTransports()` when using WebSocket proxies, and configure downstream APIs before mapping the optional generic proxy endpoints. See [Downstream API access](#downstream-api-access) for mapping and protection requirements.
 
-Key responsibilities:
+Run the host locally in `Development` and open `https://localhost:5001/authentication/login?returnUrl=%2F`.
 
-- enables forwarded header processing when the host is behind a trusted proxy
-- defines the trusted reverse proxy IP addresses and networks that may supply forwarded headers
-- configures legacy shared file-system persistence for Data Protection keys
-- selects the Data Protection startup validation profile
+```sh
+dotnet dev-certs https --trust
+dotnet run --no-launch-profile -- --environment Development --urls https://localhost:5001
+```
 
-`DataProtectionKeysPath` is an optional path setting, not a separate on/off switch. It is the shared directory used by ASP.NET Core Data Protection to persist encryption keys. Yes, the application writes key files into this directory.
+## Configuration structure
 
-If you set it, the package persists Data Protection keys in that directory. If you omit it, ASP.NET Core falls back to its default key storage behavior for the current environment.
+All package settings are under `Recrovit:OpenIdConnect`. The required `Provider` value selects an entry under `Providers`.
 
-Use it when you need authentication cookies and encrypted token-cache entries to remain readable across restarts or across multiple app instances. In production, this package requires an explicit shared Data Protection key repository, which can come from `DataProtectionKeysPath` or from host-level Data Protection configuration.
+| Section relative to `Recrovit:OpenIdConnect` | Options and responsibilities |
+| --- | --- |
+| `Host` | `OidcAuthenticationOptions`: cookie name, idle and absolute session lifetimes, sliding expiration, authentication endpoint prefix, failure redirect, optional session validation API, and downstream proxy request protection. |
+| `Provider` | Name of the active identity provider. |
+| `Providers:<name>` | `OidcProviderOptions`: authority, client credentials or certificate, scopes, token endpoint timeout, callback and sign-out paths, UserInfo behavior, and HTTPS metadata. May also contain provider-specific downstream API overrides. |
+| `DownstreamApis` | Named `DownstreamApiDefinition` entries in `DownstreamApiCatalog`: base URL, relative path, scopes, request and response header lists, default-header inclusion, and disabled state. |
+| `TokenCache` | `TokenCacheOptions`: cache key prefix, HMAC secret, deployment mode, refresh skew, and refresh-lock lease duration. |
+| `Infrastructure` | `HostSecurityOptions`: trusted forwarded headers, Data Protection key repository and security profile, and production-readiness enforcement. |
 
-In development or simple single-instance local runs, you can usually omit it. In production, treat an explicit shared key repository as required. For new hosts, prefer configuring Data Protection directly through the new callback overload or host-level `services.AddDataProtection()` setup.
+### Complete configuration example
 
-`DataProtectionSecurityProfile` defaults to `Standard`. Set it to `Hardened` to require explicit application isolation and key-ring encryption when the host starts in production.
-
-## Minimal Configuration Example
+This example expands the Quick start with downstream APIs and session validation. It illustrates the available configuration sections, including provider-specific path overrides and disabling an API for the active provider. Adjust the provider, scopes, API addresses, and key repository for the actual deployment.
 
 ```json
 {
@@ -364,15 +131,14 @@ In development or simple single-instance local runs, you can usually omit it. In
         "RemoteFailureRedirectPath": "/",
         "SessionValidationDownstreamApiName": "SessionValidationApi"
       },
-      "Provider": "MainProvider",
+      "Provider": "Main",
       "Providers": {
-        "MainProvider": {
+        "Main": {
           "Authority": "https://idp.example.com",
-          "ClientId": "client-id",
+          "ClientId": "my-web-app",
           "ClientAuthenticationMethod": "ClientSecretPost",
-          "ClientSecret": "client-secret",
+          "Scopes": ["openid", "profile", "offline_access"],
           "TokenEndpointTimeout": "00:00:30",
-          "Scopes": [ "openid", "profile", "offline_access" ],
           "CallbackPath": "/signin-oidc",
           "SignedOutCallbackPath": "/signout-callback-oidc",
           "RemoteSignOutPath": "/signout-oidc",
@@ -392,146 +158,381 @@ In development or simple single-instance local runs, you can usually omit it. In
       "DownstreamApis": {
         "SessionValidationApi": {
           "BaseUrl": "https://api.example.com",
-          "Scopes": [ "api.scope" ],
-          "RelativePath": "session/check"
+          "RelativePath": "session/check",
+          "Scopes": ["api.scope"]
         },
         "LegacyApi": {
           "BaseUrl": "https://legacy.example.com",
-          "Scopes": [ "legacy.read" ],
-          "RelativePath": "legacy"
+          "RelativePath": "legacy",
+          "Scopes": ["legacy.read"]
         }
       },
       "TokenCache": {
         "CacheKeyPrefix": "oidc-user-token-cache",
-        "CacheKeyHmacSecret": "<load-from-secret-store-or-environment>",
         "DeploymentMode": "SingleInstance",
-        "RefreshBeforeExpirationSeconds": 60
+        "RefreshBeforeExpirationSeconds": 60,
+        "RefreshLockLeaseSeconds": 30
       },
       "Infrastructure": {
         "ForwardedHeadersEnabled": false,
         "DataProtectionKeysPath": "/shared/dpkeys",
-        "DataProtectionSecurityProfile": "Standard"
+        "DataProtectionSecurityProfile": "Standard",
+        "RequireProductionReadinessInDevelopment": false
       }
     }
   }
 }
 ```
 
-## Data Protection Configuration
+Supply `Providers:Main:ClientSecret` and, for production, `TokenCache:CacheKeyHmacSecret` through a secret store or environment-backed configuration, not this JSON file. The example uses a single-instance deployment; for production cache registration, Data Protection encryption, or multi-instance coordination, follow the production deployment guidance below.
 
-The package uses ASP.NET Core Data Protection for authentication cookies and for encrypting distributed token-cache payloads. Existing applications can keep using `Recrovit:OpenIdConnect:Infrastructure:DataProtectionKeysPath` without code changes.
+## Client certificates
 
-For new applications, prefer configuring Data Protection explicitly by using either host-level `services.AddDataProtection()` or the `AddOidcAuthenticationInfrastructure(...)` callback overload:
+For `private_key_jwt`, register the public certificate with the identity provider. The host needs access to its private key. Set `ClientAuthenticationMethod` to `PrivateKeyJwt`, omit `ClientSecret`, and configure `ClientCertificate`. The following JSON is a fragment of the active provider's settings for a PFX file containing the private key.
 
-```csharp
-using System.IO;
-using Recrovit.AspNetCore.Authentication.OpenIdConnect.Configuration;
-
-var keyDirectory = new DirectoryInfo("/shared/dpkeys");
-
-builder.Services.AddOidcAuthenticationInfrastructure(
-    builder.Configuration,
-    builder.Environment,
-    dataProtection => dataProtection
-        .SetApplicationName("MyCompany.MyApplication.Production")
-        .PersistKeysToFileSystem(keyDirectory));
+```json
+{
+  "ClientAuthenticationMethod": "PrivateKeyJwt",
+  "ClientCertificate": {
+    "Source": "File",
+    "File": { "Path": "/secrets/oidc-client.pfx" }
+  }
+}
 ```
 
-Use the same application name across all instances of the same deployed application. Use different application names for different applications and different environments. The application name improves isolation, but it does not replace the need for separate key repositories when you need strong security separation.
+Supply a PFX password, if required, through `ClientCertificate:File:Password` in the active provider's secret configuration. A public-certificate-only file is not sufficient.
 
-### Single-Instance Or Simple IIS Hosts
+### Windows Certificate Store
 
-For backward-compatible, simple deployments, `DataProtectionKeysPath` remains supported:
+Alternatively, set the following properties on the active provider:
+
+```json
+{
+  "ClientAuthenticationMethod": "PrivateKeyJwt",
+  "ClientCertificate": {
+    "Source": "WindowsStore",
+    "Store": {
+      "Thumbprint": "<certificate-thumbprint>",
+      "StoreName": "My",
+      "StoreLocation": "LocalMachine"
+    }
+  }
+}
+```
+
+`WindowsStore` is supported only on Windows; configuration validation rejects it on other operating systems. The store defaults to `LocalMachine\My`. Give the host identity access to the private key. Both certificate sources load the certificate lazily on first use and cache it for the process lifetime. Restart the host after certificate rotation.
+
+The built-in assertion service signs with RS256 for RSA keys or ES256 for ECDSA keys. ECDSA certificates require IdentityModel support for certificate-backed ES256 on the deployed runtime; the service does not fall back to another signing algorithm. It explicitly sets the JOSE `typ` header to `JWT`; certificate-derived key identifier headers such as `kid`, `x5t`, or `x5t#S256` are determined by IdentityModel. Hosts can supply their own `IOidcClientAssertionService` through dependency injection. The service is wired automatically for the DI-resolved token provider. When constructing `OidcDownstreamUserTokenProvider` directly for certificate authentication, use the overload that accepts the assertion service.
+
+## Authentication endpoints
+
+`Host:EndpointBasePath` under `Recrovit:OpenIdConnect` overrides the default `/authentication` prefix.
+
+| Endpoint | Behavior |
+| --- | --- |
+| `GET /authentication/login` | Starts OIDC sign-in with a local `returnUrl` and an optional `domain_hint` for the provider. |
+| `POST /authentication/logout` | Requires an antiforgery token, removes the current session's stored tokens, expires the browser cookie, and initiates OIDC sign-out. |
+| `GET /authentication/session` | Returns `204` for a usable session. |
+| `GET /authentication/principal` | Returns a JSON snapshot for a usable session: `isAuthenticated`, `name`, `preferredUsername`, `email`, `subjectId`, `issuer`, and `objectId` under the default JSON naming policy. Claim-derived values can be null. |
+
+Login and logout accept safe application-relative return URLs; unsafe values fall back to `/`. The optional `domain_hint` is forwarded to the identity provider, for example `/authentication/login?returnUrl=%2F&domain_hint=login.live.com` when an application already knows the user's home domain.
+
+### Calling logout safely
+
+Logout is a state-changing operation and is POST-only. A missing or invalid antiforgery token is rejected with `400`. Use a normal browser form submission so the browser can follow the identity provider's sign-out redirect.
+
+In a Razor Page with the MVC tag helpers enabled, post a logout form with an antiforgery token. Put the optional `returnUrl` in the query string.
+
+```cshtml
+<form method="post" action="/authentication/logout?returnUrl=%2F" asp-antiforgery="true">
+    <button type="submit">Sign out</button>
+</form>
+```
+
+For a server-rendered Razor host without the MVC form tag helpers, explicitly issue and render an antiforgery token:
+
+```cshtml
+@inject Microsoft.AspNetCore.Antiforgery.IAntiforgery Antiforgery
+@{
+    var tokens = Antiforgery.GetAndStoreTokens(HttpContext);
+}
+<form method="post" action="/authentication/logout?returnUrl=%2F">
+    <input type="hidden" name="@tokens.FormFieldName" value="@tokens.RequestToken" />
+    <button type="submit">Sign out</button>
+</form>
+```
+
+JavaScript clients need a host-provided token issuance mechanism. Submit the request token in the configured form field or antiforgery header together with the browser's antiforgery cookie. A token issuance endpoint is not provided by this package. For interactive OIDC logout, prefer a top-level form submission over an AJAX call that attempts to follow cross-origin sign-out redirects. See [ASP.NET Core antiforgery](https://learn.microsoft.com/en-us/aspnet/core/security/anti-request-forgery?view=aspnetcore-10.0).
+
+### Session validation and reauthentication
+
+The default `__Host-Auth` cookie has a sliding 20-minute idle timeout and an eight-hour absolute lifetime. Configure these under `Host` with `CookieName`, `SessionIdleTimeout`, `EnableSlidingExpiration`, and `SessionAbsoluteTimeout`. Sliding renewal does not extend the absolute lifetime. When the package detects an expired absolute lifetime, it clears the local session and stored token state. Set `Host:RemoteFailureRedirectPath` to choose where users land after a handled sign-in failure such as cancellation, `access_denied`, or `login_required`. The default is `/`.
+
+The session and principal endpoints check local authentication, absolute session lifetime, and stored token state. When `Host:SessionValidationDownstreamApiName` is omitted, no downstream access token is requested by these endpoints. Set it to the name of an enabled downstream API to check token acquisition, including refresh when needed. This checks token availability without making a downstream HTTP request or invoking a special UserInfo operation. When the package determines that reauthentication is required, it clears the unusable local session and returns `401` with `X-Recrovit-Auth: reauth-required`. A temporary token exchange or transport failure is treated as a service failure (`503` on the session/principal endpoints).
+
+Host endpoints that authorize solely from the cookie can still accept an unexpired copy of the cookie after logout. Established Blazor circuits and WebSocket connections can continue after logout.
+
+## Downstream API access
+
+Under `Recrovit:OpenIdConnect`, give each enabled API an absolute `BaseUrl` and at least one scope. For example, merge this object into the `OpenIdConnect` section from the quick start.
+
+```json
+{
+  "DownstreamApis": {
+    "Orders": {
+      "BaseUrl": "https://api.example.com/gateway",
+      "RelativePath": "orders",
+      "Scopes": ["orders.read"],
+      "ForwardedResponseHeaders": ["X-Trace-Id"]
+    }
+  }
+}
+```
+
+`Providers:<name>:DownstreamApis` overrides individual fields for the active provider. A supplied scope or header list replaces its shared list. Set `Disabled` to `true` to exclude an API for that provider. Sign-in requests the union of provider scopes and effective downstream API scopes. Include `offline_access` in the provider scopes if the provider uses it to issue refresh tokens.
+
+### Call an API from server code
+
+Inject `IDownstreamUserTokenProvider` and pass the current principal and the configured API name.
+
+```csharp
+using System.Security.Claims;
+using Recrovit.AspNetCore.Authentication.OpenIdConnect.Authentication;
+
+public sealed class OrdersApi(IDownstreamUserTokenProvider tokens)
+{
+    public Task<string> GetTokenAsync(ClaimsPrincipal user, CancellationToken cancellationToken)
+    {
+        return tokens.GetAccessTokenAsync(user, "Orders", cancellationToken);
+    }
+}
+```
+
+The user must be authenticated and the API must exist in the effective `DownstreamApiCatalog` with at least one scope. Set `Providers:<name>:TokenEndpointTimeout` to change the 30-second refresh request timeout.
+
+### Token and session lifecycle
+
+On sign-in, the package stores the token set through `IDownstreamUserTokenStore` and removes saved tokens from the authentication cookie's properties. The default `DistributedDownstreamUserTokenStore` encrypts the complete versioned session state using ASP.NET Core Data Protection. The state includes the refresh token, ID token, and cached downstream API access tokens. Each local browser sign-in has separate token state, even for the same user.
+
+- A usable cached token for the requested API and scope set is reused; missing or nearly expired tokens are acquired using the stored refresh token. Access tokens are cached independently by downstream API name and scope set within the local session; a token for one API is not automatically reused for another API. `TokenCache:RefreshBeforeExpirationSeconds` controls the refresh skew (60 seconds by default).
+- A missing session or a refresh token that cannot be used requires reauthentication. A temporary upstream or transport failure is not treated as an invalid session.
+- State-changing operations for the same authenticated local session are coordinated within the application process. With the built-in store, this covers sign-in token persistence, API-token writes, refresh-token rotation, logout, session cleanup, and deletion of corrupted token-cache payloads. Refresh holds the local session lock through the token endpoint exchange and persistence; logout removes the stored session and clears the local cookie while holding the same session lock. Separate browser sessions for the same user retain independent token state and cleanup behavior.
+- Refresh persistence uses a versioned compare-and-swap update of the complete session state. If another operation has changed that state, the provider rereads it and only merges a refresh result while its source refresh token still matches. An older result must not overwrite a newer rotated refresh token or recreate a deleted session. When another refresh has already produced a usable token, the provider can reuse it, including after an `invalid_grant` response. Persistence retries reuse the existing refresh result rather than repeating the token endpoint exchange for the same logical refresh.
+- The package derives cache identifiers from provider and session metadata using HMAC instead of exposing raw issuer, subject, and local session identifiers in cache keys.
+
+**Upgrade from versions earlier than 10.2.0:** the default token store now uses a single encrypted `v2` session aggregate and HMAC-derived cache keys instead of separate `v1` session/API-token entries and raw identity/session key segments. Existing entries from those earlier versions cannot be reused by the current default store. Affected users need to sign in again to rebuild their token state.
+
+The built-in coordination and storage implementations are suitable for single-instance hosts; process-local session coordination does not supply cross-node guarantees, even when the cache is shared. See [Custom token stores and multi-instance coordination](#custom-token-stores-and-multi-instance-coordination) for the public contracts.
+
+### Map an HTTP or WebSocket proxy
+
+To expose the configured APIs through the authenticated host, map the proxy before `app.Run()`. Use the parameterless `app.MapDownstreamApiProxyEndpoints()` for the default mapping, or configure forwarding per API.
+
+```csharp
+using System.Security.Claims;
+using Recrovit.AspNetCore.Authentication.OpenIdConnect.Configuration;
+using Recrovit.AspNetCore.Authentication.OpenIdConnect.Proxy;
+
+// After building the app and installing the authentication middleware:
+app.UseRecrovitOpenIdConnectProxyTransports(); // Enables WebSocket handshakes.
+app.MapDownstreamApiProxyEndpoints(options =>
+{
+    options.ForApi("Orders")
+        .ForwardRequestHeaders("X-Correlation-ID")
+        .ForwardFirstClaimHeader("X-User-Id", ClaimTypes.NameIdentifier, "sub");
+});
+```
+
+By default, the generic mappings are `/downstream/{apiName}` and `/downstream/{apiName}/{**path}`. The route prefix is configurable. With this configuration, `GET /downstream/Orders/42?details=true` forwards to `https://api.example.com/gateway/orders/42?details=true` with the user's bearer token. The generic HTTP proxy supports GET, POST, PUT, PATCH, and DELETE, including streaming request bodies without a known content length.
+
+The configured `BaseUrl` path remains part of the effective downstream root; the route suffix is appended under `BaseUrl + RelativePath`. Requests must stay within this origin and root. Invalid paths, including absolute or scheme-relative paths, dot-segment traversal, malformed percent-encoding, and multi-pass encoded traversal, are rejected with `400 Bad Request`. The proxy HTTP client does not automatically follow redirects or store downstream cookies. Eligible downstream redirects within the configured origin and root are rewritten to the public proxy route; unsafe redirect targets are suppressed.
+
+### Request and response headers
+
+The default request headers are `Accept`, `Accept-Language`, `Accept-Encoding`, `If-None-Match`, and `If-Modified-Since`. Add names through `ForwardedRequestHeaders` or the endpoint mapping, or disable this default set with `IncludeDefaultForwardedRequestHeaders=false` (the default is true). There is no wildcard forwarding. The proxy blocks incoming `Authorization`, `Proxy-Authorization`, `Cookie`, `Host`, `Forwarded`, `X-Forwarded-*`, `X-Real-IP`, `Content-Length`, hop-by-hop headers, and headers named by `Connection` even when explicitly configured. `ForwardedResponseHeaders` extends the built-in response allowlist; downstream cookies, hop-by-hop headers, CORS headers, and host-owned security headers remain suppressed.
+
+Claim mappings replace any client value for the same header with server-derived claim values. Configure per-API mappings when the endpoints are registered:
+
+```csharp
+app.MapDownstreamApiProxyEndpoints(options =>
+{
+    options.ForApi("Orders")
+        .ForwardFirstClaimHeader("X-User-Id", ClaimTypes.NameIdentifier, "sub")
+        .ForwardClaimValuesHeader("X-User-Roles", ClaimTypes.Role);
+});
+```
+
+Use this as an alternative configuration of the generic mappings above, or combine the options in one mapping call.
+
+### Custom HTTP and transport endpoints
+
+For custom routes using `DownstreamProxyEndpointExecutor.ProxyHttpAsync` or `IDownstreamTransportProxyClient`, mark the mapping with `.AsProxyEndpoint()` and add permitted request headers with `.WithForwardedRequestHeaders(...)`. For example, where `Handler` is the application's own authorized, request-protected proxy handler:
+
+```csharp
+using Recrovit.AspNetCore.Authentication.OpenIdConnect.Configuration;
+
+app.MapGet("/custom/orders/{**path}", Handler)
+    .RequireAuthorization()
+    .WithForwardedRequestHeaders("X-Correlation-ID")
+    .AsProxyEndpoint();
+```
+
+The host owns the route mapping, authorization requirements, and request protection of custom handlers. The underlying proxy services provide downstream transport and can forward requests with or without a delegated bearer token, depending on the integration. The generic proxy mapping requires authentication; do not assume that using a lower-level proxy service or adding metadata automatically enforces the generic proxy's authentication and browser-origin policy.
+
+For custom WebSocket endpoints, enable `UseRecrovitOpenIdConnectProxyTransports()` before endpoint execution. Apply the same origin and authorization checks before opening the downstream connection. The request-protection evaluator described below allows custom integrations to reuse the generic policy.
+
+### API and proxy authorization behavior
+
+Authentication challenges return `401` and authorization failures return `403` instead of interactive redirects when the selected endpoint is marked as a proxy or explicitly suppresses redirects, the path matches a registered proxy route or starts with `/api`, or the request prefers JSON (including `application/problem+json`). Use `.DisableAuthRedirects()` to select this behavior on another endpoint. If the host re-executes status-code pages, use `UseRecrovitOpenIdConnectStatusCodePagesWithReExecute` before authentication to exclude proxy traffic, for example `app.UseRecrovitOpenIdConnectStatusCodePagesWithReExecute("/not-found", null, true);` when the application provides that error endpoint.
+
+### Downstream proxy request protection
+
+Configure browser-request protection for generic downstream HTTP proxies and WebSocket handshakes, or reuse the same policy in a custom proxy integration.
+
+#### Configuration
+
+The policy is configured under `Recrovit:OpenIdConnect:Host:DownstreamProxyRequestProtection`. The host's own origin is automatically trusted; additional HTTP and WebSocket origins are configured separately.
+
+```json
+{
+  "Recrovit": {
+    "OpenIdConnect": {
+      "Host": {
+        "DownstreamProxyRequestProtection": {
+          "Mode": "FetchMetadataFirst",
+          "AllowSameSite": false,
+          "AllowedHttpOrigins": [ "https://app.example.com" ],
+          "AllowedWebSocketOrigins": [ "https://app.example.com" ],
+          "AllowMissingWebSocketOrigin": false,
+          "CustomHeaderName": "X-Recrovit-Proxy-Intent",
+          "CustomHeaderValue": "same-site"
+        }
+      }
+    }
+  }
+}
+```
+
+`FetchMetadataFirst` is the supported evaluation mode. Both origin whitelists are empty by default. Omit `CustomHeaderName` and `CustomHeaderValue` when the HTTP compatibility fallback is not needed. The custom header value is a request-intent marker; it does not enable `AllowSameSite` or authenticate the user.
+
+Origin values must be absolute HTTP(S) origins consisting of scheme, host and optional port. Credentials, application paths, query strings and fragments are not accepted. The comparison normalizes host/scheme casing and default ports. The host origin comes from the effective request scheme and authority.
+
+#### HTTP evaluation rules
+
+`Sec-Fetch-Site` is evaluated before any fallback:
+
+| Signal | Decision |
+| --- | --- |
+| `same-origin` | Accepted. If Origin is also supplied, it must match the host origin. A whitelisted foreign Origin cannot override this requirement. |
+| `same-site` | Rejected by default. With `AllowSameSite=true`, accepted; a supplied Origin must match the host or `AllowedHttpOrigins`. |
+| `cross-site`, `none`, or an unrecognized value | Rejected, including when Origin is whitelisted or a valid custom header is present. |
+| Missing `Sec-Fetch-Site` | Evaluate Origin, then the custom-header fallback as described below. |
+
+When Fetch Metadata is absent, a single valid Origin is accepted if it matches the host or `AllowedHttpOrigins`. If Origin is also absent, the configured custom header must contain exactly one value matching `CustomHeaderValue`. Without an accepted signal, the request is rejected.
+
+Empty, multiple or comma-separated Origin/Fetch Metadata values are rejected. A malformed, disallowed or contradictory browser signal is never replaced by a fallback. HTTP policy rejections return 403 before token acquisition or downstream dispatch in the generic proxy.
+
+For same-origin browser clients, allow the browser to send Fetch Metadata normally. Older or server-side HTTP clients can supply the host Origin, or use the explicitly configured custom-header fallback when both browser headers are absent. Restrict any automatically supplied compatibility signal to the intended trusted host destination.
+
+#### WebSocket evaluation rules
+
+WebSocket handshakes use Origin validation rather than the HTTP Fetch Metadata/custom-header fallback:
+
+- A single valid Origin must match the host or `AllowedWebSocketOrigins`.
+- `AllowedHttpOrigins` does not authorize WebSocket origins.
+- Invalid, multiple and `null` origins are rejected.
+- Missing Origin is rejected by default. Only `AllowMissingWebSocketOrigin=true` permits it; invalid or `null` values remain rejected.
+
+HTTP negotiate and other HTTP transport requests use the HTTP rules, even when they precede a WebSocket connection. A client using both transports may therefore need acceptance under both policies. Non-browser WebSocket clients should supply the trusted host Origin where possible; opt into missing-origin compatibility only when required.
+
+#### Antiforgery validation
+
+Origin evaluation and antiforgery validation are separate steps. In the generic downstream proxy, accepted HTTP methods other than GET, HEAD, OPTIONS and TRACE additionally require a valid antiforgery token. This includes POST, PUT, PATCH and DELETE requests accepted through either a whitelist or the custom-header fallback.
+
+The host frontend must provide a token issuance mechanism and send the token expected by the host's ASP.NET Core antiforgery configuration. A failed antiforgery validation returns 400 without downstream dispatch. WebSocket handshakes do not require an antiforgery token.
+
+An allowed origin or custom request-intent header does not grant user permissions or replace endpoint authorization. These signals defend against browser initiation from an untrusted origin; non-browser clients can supply headers themselves.
+
+#### Reverse proxies and trust boundaries
+
+Configure trusted forwarded headers before authentication and endpoint execution so that the effective request scheme and authority represent the public host origin. A mismatch between the public URL and the internal listener must be corrected in host/reverse-proxy configuration rather than by broadly accepting missing browser signals.
+
+The whitelists describe origins allowed to initiate requests to the host. They do not select the downstream API destination or change its authentication. A downstream API on a separate origin remains an independent trust boundary.
+
+For RGF-specific host integration, consult the server-side proxy integration guide in the RecroGrid Framework documentation. Its antiforgery contract differs from that of the generic proxy.
+
+### Reusing the request-protection evaluator in custom proxies
+
+The upcoming 10.4.0 release exposes `IDownstreamProxyRequestProtectionEvaluator` and `DownstreamProxyRequestProtectionEvaluation` in the `Recrovit.AspNetCore.Authentication.OpenIdConnect.Proxy` namespace. `AddOidcAuthenticationInfrastructure(...)` registers the evaluator through dependency injection. Resolve it and call `Evaluate(HttpContext)` before access-token acquisition, downstream HTTP dispatch, or opening a downstream WebSocket. Custom integrations reuse the registered policy rather than implementing a separate Origin algorithm.
+
+**Required:** every protected endpoint must have `ProxyEndpointMetadata`, added by `.AsProxyEndpoint()`. Without that metadata, the evaluator returns an allowed result. A custom handler must verify the metadata and reject its absence. Adding metadata alone does not enforce the policy.
+
+Reject requests when `IsAllowed` is false, returning `FailureStatusCode`. `RequiresAntiforgeryValidation` indicates whether the generic proxy must additionally validate an antiforgery token; the evaluator does not validate tokens itself. To reproduce the generic proxy's protection contract, validate the token separately before forwarding whenever this flag is true. `RequestType` and `Reason` provide diagnostic context. A custom integration owns any different antiforgery contract for its endpoints; reusing the origin decision does not change the generic proxy's token requirement.
+
+For a custom handler, the following illustrates the protection checks (in addition to endpoint authorization). It returns an error result on failure; a null result means the handler may proceed with its own authorized forwarding logic.
+
+```csharp
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Http;
+using Recrovit.AspNetCore.Authentication.OpenIdConnect.Configuration;
+using Recrovit.AspNetCore.Authentication.OpenIdConnect.Proxy;
+
+static async Task<IResult?> ValidateProxyRequestAsync(
+    HttpContext context,
+    IDownstreamProxyRequestProtectionEvaluator evaluator,
+    IAntiforgery antiforgery)
+{
+    if (context.GetEndpoint()?.Metadata.GetMetadata<ProxyEndpointMetadata>() is null)
+        return Results.StatusCode(StatusCodes.Status403Forbidden);
+
+    var decision = evaluator.Evaluate(context);
+    if (!decision.IsAllowed)
+        return Results.StatusCode(decision.FailureStatusCode);
+
+    if (decision.RequiresAntiforgeryValidation &&
+        !await antiforgery.IsRequestValidAsync(context))
+        return Results.BadRequest();
+
+    return null;
+}
+```
+
+The consuming handler must stop when the helper returns a non-null result. The generic proxy already enforces its own policy and antiforgery contract. Custom integrations remain responsible for authorization, correct metadata, and the complete request-protection flow. Test rejected requests and every protected route, including the absence of metadata.
+
+## Production deployment
+
+- Configure HTTPS provider and downstream endpoints, a shared `IDistributedCache` for token storage, and an explicit shared Data Protection key repository. The development default is an in-memory distributed cache, which is not sufficient when production-readiness checks are enforced.
+- Use a deployment-specific `TokenCache:CacheKeyHmacSecret` generated from at least 32 random bytes. Load it from a secret store or the `Recrovit__OpenIdConnect__TokenCache__CacheKeyHmacSecret` environment variable. Use one unique secret per deployment, including single-instance production hosts; share the same secret across instances of that deployment. The built-in development secret is not suitable for production (the package logs a warning if it remains configured).
+- If forwarded headers are enabled, configure the trusted reverse proxies and networks.
+- For multiple instances, use shared keys and storage and implement the required distributed session coordination described below.
+
+Startup validates the active provider, effective sign-in scopes, scopes of enabled downstream APIs, and configuration. Production-readiness enforcement runs in the `Production` environment, or in `Development` when `Infrastructure:RequireProductionReadinessInDevelopment=true`. This is independent of the build configuration. The helper `IsRecrovitOpenIdConnectProductionReadinessEnforced()` lets a host select production-ready dependencies using the same rule.
+
+### Reverse proxy and forwarded headers
+
+Forwarded-header processing is disabled by default. Enable it only when the host runs behind a trusted reverse proxy or load balancer. Restrict the sources of forwarded scheme and client IP information to known proxy IPs or CIDR networks. Production-readiness enforcement rejects enabled forwarding without configured trusted proxies or networks.
 
 ```json
 {
   "Recrovit": {
     "OpenIdConnect": {
       "Infrastructure": {
-        "DataProtectionKeysPath": "C:\\Auth\\dpkeys"
+        "ForwardedHeadersEnabled": true,
+        "KnownProxies": ["10.42.0.15"],
+        "KnownNetworks": ["10.42.0.0/16"]
       }
     }
   }
 }
 ```
 
-This is still valid in `Standard` mode. In production, if the key ring is persisted explicitly but no key-ring encryption is configured, the package logs a warning and continues for backward compatibility.
+Use `app.UseRecrovitOpenIdConnectForwardedHeaders();` before authentication, redirect handling, and other middleware that relies on the effective request scheme or authority. Keep the trust boundary limited to the application's actual infrastructure. Correct the proxy configuration rather than weakening the downstream browser-origin policy.
 
-### Multi-Instance Deployments
+### Data Protection
 
-Multi-instance hosts should use a shared Data Protection key repository and a shared `IDistributedCache` backend. The shared key repository can be configured through `DataProtectionKeysPath`, through the callback overload, or through host-level `services.AddDataProtection()` registration before the OIDC package is added.
+Data Protection protects the authentication cookie and encrypts the token-cache payload. `Infrastructure:DataProtectionKeysPath` remains supported for straightforward file-system persistence. It is a directory path, not an enable switch; the package persists key files there when configured. Without an explicit repository, ASP.NET Core uses its environment-dependent defaults. Production-readiness enforcement requires an explicit shared repository, configured through this setting, the callback overload, or host-level Data Protection registration.
 
-### Certificate-Based Key-Ring Encryption
-
-```csharp
-using System.IO;
-using Recrovit.AspNetCore.Authentication.OpenIdConnect.Configuration;
-
-var keyDirectory = new DirectoryInfo("/shared/dpkeys");
-var keyRingCertificate = LoadDataProtectionCertificate();
-
-builder.Services.AddOidcAuthenticationInfrastructure(
-    builder.Configuration,
-    builder.Environment,
-    dataProtection => dataProtection
-        .SetApplicationName("MyCompany.MyApplication.Production")
-        .PersistKeysToFileSystem(keyDirectory)
-        .ProtectKeysWithCertificate(keyRingCertificate));
-```
-
-Keep old decryption certificates available during certificate rotation until every active key ring entry that depends on them has aged out or been re-encrypted.
-
-### Windows DPAPI
-
-```csharp
-using System.IO;
-using Recrovit.AspNetCore.Authentication.OpenIdConnect.Configuration;
-
-var keyDirectory = new DirectoryInfo(@"C:\Auth\dpkeys");
-
-builder.Services.AddOidcAuthenticationInfrastructure(
-    builder.Configuration,
-    builder.Environment,
-    dataProtection => dataProtection
-        .SetApplicationName("MyCompany.MyApplication.Production")
-        .PersistKeysToFileSystem(keyDirectory)
-        .ProtectKeysWithDpapi());
-```
-
-### External KMS Or Provider-Specific Storage
-
-The base package does not reference Azure, AWS, Vault, or any other provider SDK. Install the provider-specific ASP.NET Core Data Protection extensions in the host application, then call them from the callback or from host-level Data Protection registration:
-
-```csharp
-using Recrovit.AspNetCore.Authentication.OpenIdConnect.Configuration;
-
-builder.Services.AddOidcAuthenticationInfrastructure(
-    builder.Configuration,
-    builder.Environment,
-    dataProtection => dataProtection
-        .SetApplicationName("MyCompany.MyApplication.Production")
-        .PersistKeysToExternalStorage(...)
-        .ProtectKeysWithExternalKeyManagementSystem(...));
-```
-
-### Standard And Hardened Profiles
-
-`Standard` preserves existing behavior:
-
-- `DataProtectionKeysPath` remains supported
-- explicit application isolation is recommended but not required
-- explicit key-ring encryption is recommended but not required
-- production-readiness validation runs only in the `Production` environment unless explicitly enabled for `Development`
-
-`Hardened` adds startup validation:
-
-- production requires explicit application isolation through `SetApplicationName(...)`
-- production requires key-ring encryption when an explicit repository is configured
-- development logs warnings instead of blocking startup
-
-To test the full production startup requirements in a local `Development` environment, enable the infrastructure opt-in below. This is an environment/configuration switch, not a `Debug` build switch.
-
-Example:
+The `Standard` profile preserves compatibility: explicit application isolation and key-ring encryption are recommended, but are not required by that profile. If an explicit production key repository is not encrypted, the package logs a warning. The opt-in `Hardened` profile requires both an explicit application name and key-ring encryption when production readiness is enforced. In Development without the opt-in enforcement setting, missing Hardened protections produce warnings rather than those production startup failures.
 
 ```json
 {
@@ -546,385 +547,78 @@ Example:
 }
 ```
 
-With `RequireProductionReadinessInDevelopment: true`, the same startup enforcement used in `Production` also blocks application startup in `Development`, including HTTPS endpoint validation, trusted forwarded-header proxy requirements, shared Data Protection key repository requirements, and shared distributed cache requirements.
+Use a distinct application name per application and environment, but the same name across nodes in the same deployment. Application naming does not replace separate key repositories where strong isolation is required. Protect repository access and use dedicated Data Protection encryption keys rather than reusing the OIDC client certificate where possible. See [ASP.NET Core Data Protection configuration](https://learn.microsoft.com/en-us/aspnet/core/security/data-protection/configuration/overview?view=aspnetcore-10.0).
 
-Use separate certificates for OIDC client authentication and Data Protection key-ring encryption whenever possible. They serve different security purposes and should not share the same private key by default.
+### Configure Data Protection and a shared cache
 
-## Certificate-Based Client Authentication
+Register production services before `builder.AddRecrovitOpenIdConnectInfrastructure()`. To apply the production checks locally, set `Infrastructure:RequireProductionReadinessInDevelopment` to `true`. The builder helper below uses the same environment and configuration to decide when to register these services.
 
-The package also supports certificate-based token endpoint authentication by using `private_key_jwt`.
-
-Set `ClientAuthenticationMethod` to `PrivateKeyJwt`, do not configure `ClientSecret`, and configure `ClientCertificate`.
-`ClientSecret` is not required for `PrivateKeyJwt`, because the token endpoint client authentication is performed with a signed client assertion instead.
-`ClientCertificate` is required for this mode.
-
-If you resolve `OidcDownstreamUserTokenProvider` from DI, the required `IOidcClientAssertionService` is wired automatically.
-If you instantiate `OidcDownstreamUserTokenProvider` directly, use the public constructor overload that accepts `IOidcClientAssertionService`; `PrivateKeyJwt` refresh token exchange requires that service and fails without it.
-
-### PFX File Example
-
-```json
-{
-  "Recrovit": {
-    "OpenIdConnect": {
-      "Provider": "MainProvider",
-      "Providers": {
-        "MainProvider": {
-          "Authority": "https://idp.example.com",
-          "ClientId": "client-id",
-          "ClientAuthenticationMethod": "PrivateKeyJwt",
-          "TokenEndpointTimeout": "00:00:30",
-          "ClientCertificate": {
-            "Source": "File",
-            "File": {
-              "Path": "/secrets/oidc-client.pfx",
-              "Password": "pfx-password"
-            }
-          },
-          "Scopes": [ "openid", "profile", "offline_access" ]
-        }
-      }
-    }
-  }
-}
-```
-
-The `.pfx` file must contain a certificate with its private key. A public-certificate-only file is not sufficient, because the package uses that private key to sign the client assertion.
-
-### Windows Certificate Store Example
-
-Windows hosts can also load the certificate from the Windows Certificate Store.
-`ClientCertificate:Source = WindowsStore` is supported only on Windows. On non-Windows hosts, package configuration validation rejects that source.
-
-```json
-{
-  "Recrovit": {
-    "OpenIdConnect": {
-      "Provider": "MainProvider",
-      "Providers": {
-        "MainProvider": {
-          "Authority": "https://idp.example.com",
-          "ClientId": "client-id",
-          "ClientAuthenticationMethod": "PrivateKeyJwt",
-          "TokenEndpointTimeout": "00:00:30",
-          "ClientCertificate": {
-            "Source": "WindowsStore",
-            "Store": {
-              "Thumbprint": "ABCD1234EF567890ABCD1234EF567890ABCD1234",
-              "StoreName": "My",
-              "StoreLocation": "LocalMachine"
-            }
-          },
-          "Scopes": [ "openid", "profile", "offline_access" ]
-        }
-      }
-    }
-  }
-}
-```
-
-The certificate is loaded lazily on first use, not during startup configuration.
-After it is loaded, it is cached in memory for the lifetime of the application process.
-If the PFX file or Windows Store certificate changes, the package does not reload it automatically; restart the process so the new certificate can be loaded.
-
-For `private_key_jwt` assertions, the package explicitly sets the JOSE `typ` header to `JWT`. Any certificate-derived key identifier headers such as `kid`, `x5t`, or `x5t#S256` are left to the underlying IdentityModel `X509SigningCredentials` behavior rather than being forced by the package. ECDSA certificate assertions also depend on the underlying IdentityModel/runtime algorithm support; when `ES256` signing is unavailable, the package does not attempt a fallback signature algorithm.
-
-When an external identity provider redirects back to the configured callback path with a handled user-facing failure such as `access_denied`, `login_required`, or a canceled sign-in flow, the package redirects the browser to `Recrovit:OpenIdConnect:Host:RemoteFailureRedirectPath` instead of leaving the user on the raw `/signin-oidc` callback failure.
-
-The `Host` section also owns the local cookie session policy:
-
-- `SessionIdleTimeout` controls the cookie idle timeout window
-- `EnableSlidingExpiration` determines whether successful activity renews that idle window
-- `SessionAbsoluteTimeout` is a hard session lifetime cap that is not extended by sliding expiration
-
-With the defaults, the local session idles out after 20 minutes of inactivity and cannot live longer than 8 hours total. When the absolute timeout is reached, the package clears the stored token state, signs out the cookie session, and returns the standard reauthentication response.
-
-## Reverse Proxy / Forwarded Headers
-
-The default is to keep `Recrovit:OpenIdConnect:Infrastructure:ForwardedHeadersEnabled` set to `false`. Turn it on only when the host is actually running behind a reverse proxy or load balancer that sets `X-Forwarded-For` and `X-Forwarded-Proto`.
-
-When forwarded headers are enabled, the package accepts them only from trusted proxies defined in:
-
-- `Recrovit:OpenIdConnect:Infrastructure:KnownProxies`
-- `Recrovit:OpenIdConnect:Infrastructure:KnownNetworks`
-
-This hardening protects redirect generation, request scheme detection, and client IP resolution from bad or incomplete proxy configuration.
-
-In production, the application intentionally fails at startup if forwarded headers are enabled but neither trusted proxy list is configured.
-
-Example for a containerized or ingress-fronted deployment:
-
-```json
-{
-  "Recrovit": {
-    "OpenIdConnect": {
-      "Infrastructure": {
-        "ForwardedHeadersEnabled": true,
-        "KnownProxies": [ "10.42.0.15" ],
-        "KnownNetworks": [ "10.42.0.0/16", "192.168.100.0/24" ],
-        "DataProtectionKeysPath": "/shared/dpkeys"
-      }
-    }
-  }
-}
-```
-
-Use `KnownProxies` for fixed proxy addresses and `KnownNetworks` for ingress or load balancer subnets that can change within a bounded range.
-
-## Built-in Authentication Endpoints
-
-The package maps four reusable endpoints under `OidcAuthenticationOptions.EndpointBasePath`:
-
-- `GET /authentication/login`
-- `POST /authentication/logout`
-- `GET /authentication/session`
-- `GET /authentication/principal`
-
-Behavior summary:
-
-- `login` triggers an OpenID Connect challenge, preserves only safe app-relative return URLs, and optionally forwards a `domain_hint` query parameter to the upstream authorize request.
-- `logout` requires a same-origin `POST` with a valid antiforgery token, removes stored tokens for the current authenticated session, clears the local cookie-based session, and signs out from both the cookie and OIDC schemes.
-- `session` checks whether the current authenticated session is still usable.
-- `principal` returns a minimal JSON snapshot of the current authenticated user when the session is still valid: `isAuthenticated`, `name`, `subjectId`, `issuer`, and `objectId`.
-
-Example login URLs:
-
-- `/authentication/login?returnUrl=%2F`
-- `/authentication/login?returnUrl=%2F&domain_hint=login.live.com`
-
-The optional `domain_hint` passthrough is useful for identity providers such as Microsoft Entra ID when the client already knows which home domain or tenant-specific sign-in hint should be applied.
-
-## Calling Logout Safely
-
-The logout endpoint is intentionally `POST`-only because it performs a state-changing operation. Call it from a form post or from client code that sends a valid ASP.NET Core antiforgery token.
-
-Blazor or Razor-based hosts can render a standard logout form:
-
-```cshtml
-@inject Microsoft.AspNetCore.Antiforgery.IAntiforgery Antiforgery
-
-@{
-    var tokens = Antiforgery.GetAndStoreTokens(HttpContext);
-}
-
-<form method="post" action="/authentication/logout">
-    <input type="hidden" name="@tokens.FormFieldName" value="@tokens.RequestToken" />
-    <input type="hidden" name="returnUrl" value="/" />
-    <button type="submit">Sign out</button>
-</form>
-```
-
-When the host configures an antiforgery header name such as `RequestVerificationToken`, SPA-style clients can fetch an antiforgery token from the host and submit it in that header:
-
-```javascript
-const token = await fetch("/antiforgery/token", { credentials: "include" })
-  .then(async response => ({
-    requestToken: await response.text()
-  }));
-
-await fetch("/authentication/logout?returnUrl=%2F", {
-  method: "POST",
-  credentials: "include",
-  headers: {
-    RequestVerificationToken: token.requestToken
-  }
-});
-```
-
-## Token and Session Lifecycle
-
-When the OIDC sign-in ticket is received, the package stores the OIDC session token set in an external authenticated session token store through `IDownstreamUserTokenStore`.
-
-The default distributed token store encrypts a single versioned session payload with ASP.NET Core Data Protection before writing it to the cache backend. That payload contains the session refresh token, ID token, and any cached per-API access tokens for the authenticated local session.
-
-Starting with 10.2.0, the default cache representation uses a `v2` session aggregate and HMAC-derived session cache keys. Cache entries written by earlier package versions used a different payload shape and raw issuer, subject, and session-id key segments, so existing active token-cache entries are not treated as reusable 10.2.0 state. During upgrade, expect affected users to rebuild token state through normal reauthentication.
-
-After storage, the package removes the tokens from the authentication properties before they remain in the authentication cookie. In practice, this means the host keeps the sign-in cookie for local session state, while session tokens and downstream API access tokens are retained separately and scoped to that specific local authenticated session.
-
-The local cookie session uses an explicit timeout model:
-
-- idle timeout is configured through `OidcAuthenticationOptions.SessionIdleTimeout`
-- sliding renewal is configured through `OidcAuthenticationOptions.EnableSlidingExpiration`
-- absolute session lifetime is configured through `OidcAuthenticationOptions.SessionAbsoluteTimeout`
-
-The absolute lifetime is stamped into the authenticated session ticket at sign-in time and enforced on later requests and on explicit session validation. This keeps the browser session policy auditable instead of relying on implicit cookie defaults alone.
-
-At runtime:
-
-- if a valid unexpired stored access token exists for the requested downstream API, it is reused
-- if the API token is near expiration or missing, the package attempts a refresh-token exchange for that API scope set
-- if no stored session token set exists, reauthentication is required
-- if no refresh token is available for API token renewal, reauthentication is required
-- each logical refresh calls the token endpoint at most once; compare-and-swap retries reuse the same in-memory refresh result instead of repeating the refresh-token exchange
-- if compare-and-swap detects a newer stored session aggregate, the package rereads that aggregate and merges only while the source refresh token still matches; a deleted session or rotated source token is never recreated from an older refresh result
-- if the token endpoint fails with `invalid_grant`, the package rereads the current session state before requiring reauthentication; a concurrent successful refresh is reused when it already produced a usable token
-- if token refresh fails because of server-side or transport issues, the request is treated as a service failure
-
-When the package decides the user must sign in again, it clears the local session and writes:
-
-- HTTP status `401 Unauthorized`
-- header `X-Recrovit-Auth: reauth-required`
-
-This behavior is handled through `OidcSessionCleanupService`.
-
-The distributed token cache and refresh coordination are session-scoped, not just user-scoped. Multiple concurrent browser sessions for the same subject therefore keep isolated token state, refresh locks, logout cleanup, and reauthentication behavior.
-
-Within one application process, the package serializes every state-changing operation for the same provider, issuer, subject, and local session ID. Sign-in persistence, API-token writes, refresh rotation, logout, session cleanup, and corrupted-payload deletion therefore use one process-wide session lock even though the token store itself is scoped. Refresh holds this local lock through the token endpoint exchange and persistence; logout removes the token aggregate and clears the local cookie before releasing it.
-
-This local coordination is process-local only. Multi-instance hosts still need a cross-node `IOidcSessionRefreshLockProvider` and an `IOidcSessionStateStore` with atomic cross-node compare-and-swap semantics.
-
-Refresh persistence is modeled as a versioned compare-and-swap update of the complete session token payload. This prevents an older refresh result from overwriting a newer refresh token when token rotation is enabled and prevents a completed refresh from restoring state deleted by logout.
-
-Cache keys no longer contain raw issuer, subject, or session identifiers. The package derives a stable HMAC-based session fingerprint from that metadata and uses it as the external cache key segment instead.
-
-The built-in `DistributedDownstreamUserTokenStore` and `UserRefreshLockProvider` are intended as safe defaults for development and single-instance hosts. The in-process `UserRefreshLockProvider` relies on `SemaphoreSlim` ownership and therefore does not expire its local lease by time. These defaults do not by themselves provide production-safe cross-node compare-and-swap or cross-node refresh lease guarantees.
-
-### Custom Token Stores
-
-Starting with 10.2.0, custom token stores used with `OidcDownstreamUserTokenProvider` must implement both `IDownstreamUserTokenStore` and `IOidcSessionStateStore`. This applies even for single-instance hosts when the token provider is instantiated directly, because refresh persistence now works against a complete versioned session aggregate.
-
-For multi-instance deployments, the `IOidcSessionStateStore.TryCompareAndSwapSessionStateAsync(...)` implementation must provide atomic compare-and-swap semantics across nodes. A best-effort read-then-write sequence over a shared cache is not sufficient for refresh-token rotation safety.
-
-## Session Validation
-
-The `session` and `principal` endpoints use `OidcAuthenticationOptions.SessionValidationDownstreamApiName` when configured.
-The configured value must match a named entry under `DownstreamApis`; it does not enable any built-in UserInfo behavior.
-
-If the option is omitted:
-
-- the package only verifies that the user is authenticated locally
-- and that a stored session token set still exists
-
-If the option is configured:
-
-- the package requests a downstream access token for that named API through `IDownstreamUserTokenProvider`
-- this allows the session check to validate that the downstream token state is still usable, including refresh behavior
-- the check validates token acquisition and refreshability for that configured downstream API, not a mandatory HTTP call to a specific endpoint
-
-If the absolute session timeout has elapsed, or downstream refresh determines that reauthentication is needed, the session is cleared and the reauthentication response is returned. If the refresh path fails because of token endpoint or transport problems, the session endpoint returns `503 Service Unavailable`.
-
-## Accessing Downstream User Tokens
-
-Use `IDownstreamUserTokenProvider` when application code needs an access token for a configured downstream API.
+For example, a Windows host using SQL Server can install `Microsoft.Extensions.Caching.SqlServer` and configure the cache and key ring as follows. This DPAPI example uses one machine and the same Windows identity across restarts.
 
 ```csharp
-public sealed class DownstreamApiCaller(IDownstreamUserTokenProvider tokenProvider)
-{
-    public Task<string> GetTokenAsync(ClaimsPrincipal user, CancellationToken cancellationToken)
-    {
-        return tokenProvider.GetAccessTokenAsync(user, "SessionValidationApi", cancellationToken);
-    }
-}
-```
-
-Runtime expectations:
-
-- the user must be authenticated
-- the named API must exist in `DownstreamApiCatalog`
-- the downstream API must define at least one scope
-
-The sign-in request scope list is built automatically as the union of:
-
-- `Provider:Scopes`
-- all configured `DownstreamApis[*].Scopes`
-
-The token provider uses:
-
-- `DownstreamApiCatalog` to resolve API definitions
-- `OidcProviderOptions` to access client credentials and extra login scopes
-- `TokenCacheOptions` to decide when refresh should start
-
-Each downstream API access token is acquired and cached independently. A token requested for one API is not reused for another API unless both API definitions resolve to the same logical API name and scope set.
-
-## Proxying Downstream HTTP and Transport Endpoints
-
-The package also provides reusable downstream proxy infrastructure for hosts that keep browser traffic on the local authenticated origin but forward selected requests to configured downstream APIs.
-
-Use this model when:
-
-- the host owns the cookie-based session
-- downstream calls should reuse `DownstreamApiCatalog`
-- authenticated users may need bearer-token delegation to the downstream API
-- browser-facing transport endpoints such as WebSocket-backed realtime channels must still flow through the host
-
-Responsibility split:
-
-- the consuming host owns route mapping and decides which endpoints should proxy downstream
-- this package owns the generic downstream proxy services, bearer-token delegation, proxy endpoint conventions, and transport/WebSocket host capability
-
-Behavior summary:
-
-- HTTP proxy requests can be forwarded with or without a downstream bearer token depending on whether the current user is authenticated
-- transport-style endpoints can enable WebSocket support through `UseRecrovitOpenIdConnectProxyTransports()`
-- proxy routes should still be marked with `AsProxyEndpoint()` so redirect suppression and proxy-aware status handling continue to work
-
-## API and Proxy Authorization Behavior
-
-The package registers a custom authorization result handler that suppresses redirect-based auth flows for API-style requests.
-
-For matching requests:
-
-- authentication challenges return `401`
-- authorization failures return `403`
-
-Redirect suppression applies when:
-
-- the selected endpoint carries explicit redirect-suppression metadata
-- the selected endpoint is marked as a proxy endpoint
-- the request matches a registered proxy route
-- the request path starts with `/api`
-- the request `Accept` header prefers JSON, including `application/problem+json`
-
-This makes API and proxy consumers receive status codes instead of browser-oriented login redirects.
-
-## Production Requirements
-
-The package validates key production requirements during startup.
-
-Production checklist:
-
-- replace the development in-memory distributed cache with a shared `IDistributedCache` backend
-- configure an explicit shared Data Protection key repository through `DataProtectionKeysPath`, the callback overload, or host-level Data Protection setup
-- use a deployment-specific `TokenCacheOptions.CacheKeyHmacSecret` generated from at least 32 random bytes
-- load token-cache secrets from a secret store or environment-backed configuration, not source-controlled configuration
-- keep the same HMAC secret and Data Protection application name across all nodes of the same deployment
-- configure trusted forwarded-header proxies or networks when forwarded headers are enabled
-
-`AddRecrovitOpenIdConnectInfrastructure()` registers `AddDistributedMemoryCache()` as a safe default for development and simple single-instance runs. Production hosts should replace it so encrypted token-cache entries remain available across restarts and across multiple application instances.
-
-`TokenCacheOptions.DeploymentMode` defaults to `SingleInstance`. If it is set to `MultiInstance`, startup fails fast unless the host replaces both the default in-process `IOidcSessionRefreshLockProvider` and the default non-atomic `IOidcSessionStateStore`. See the custom token store requirements above for the baseline `IOidcSessionStateStore` contract that applies before the extra multi-instance atomicity requirement.
-
-When `DataProtectionSecurityProfile` is set to `Hardened`, production startup also requires explicit Data Protection application isolation through `SetApplicationName(...)` and key-ring encryption when an explicit repository is configured.
-
-The package also validates that the effective sign-in scope set is not empty and that each configured downstream API declares a non-empty scope list. If production still uses the built-in development HMAC default, startup logs a warning without logging the secret value.
-
-## SQL Server Distributed Cache Example
-
-SQL Server is one reasonable production choice when the host already depends on SQL Server infrastructure and wants a shared cache store for OIDC session tokens and downstream API tokens.
-
-The following example replaces the default in-memory distributed cache with `AddDistributedSqlServerCache(...)` and reads the connection string from configuration:
-
-```csharp
+using Microsoft.AspNetCore.DataProtection;
 using Recrovit.AspNetCore.Authentication.OpenIdConnect.Configuration;
 
-var builder = WebApplication.CreateBuilder(args);
-
-builder.Services.AddDistributedSqlServerCache(options =>
+if (builder.IsRecrovitOpenIdConnectProductionReadinessEnforced())
 {
-    options.ConnectionString = builder.Configuration.GetConnectionString("RecrovitAuthCache")
-        ?? throw new InvalidOperationException("Connection string 'RecrovitAuthCache' is required.");
-    options.SchemaName = "dbo";
-    options.TableName = "RgfOidcTokenCache";
-});
-
+    builder.Services.AddDistributedSqlServerCache(options =>
+    {
+        options.ConnectionString = builder.Configuration.GetConnectionString("RecrovitAuthCache")
+            ?? throw new InvalidOperationException("Set ConnectionStrings:RecrovitAuthCache.");
+        options.SchemaName = "dbo";
+        options.TableName = "RgfOidcTokenCache";
+    });
+    builder.Services.AddDataProtection()
+        .SetApplicationName("Orders.Production")
+        .PersistKeysToFileSystem(new DirectoryInfo(@"C:\Auth\dpkeys"))
+        .ProtectKeysWithDpapi();
+}
 builder.AddRecrovitOpenIdConnectInfrastructure();
 ```
 
-Create the SQL cache table before running the host:
+Create the cache table before startup using the `dotnet-sql-cache` tool. Use the actual database connection string, supplied securely.
 
-```bash
+```sh
 dotnet tool install --global dotnet-sql-cache
-dotnet sql-cache create "Server=.;Database=RecrovitAuth;Trusted_Connection=True;TrustServerCertificate=True" dbo RgfOidcTokenCache
+dotnet sql-cache create "<connection string>" dbo RgfOidcTokenCache
 ```
 
-If your environment uses different naming conventions, database separation rules, or SQL authentication settings, adjust the connection string, schema, and table name to match your production standards.
+See [ASP.NET Core distributed cache setup](https://learn.microsoft.com/en-us/aspnet/core/performance/caching/distributed?view=aspnetcore-10.0).
+
+### Certificate-based key-ring encryption and external key storage
+
+For a server farm, use a key repository and decryption key accessible to every node. As an alternative to host-level Data Protection registration and the builder helper, use the `AddOidcAuthenticationInfrastructure(configuration, environment, configureDataProtection)` overload. The following example assumes the host has securely loaded a dedicated Data Protection certificate into `keyRingCertificate` and registered its distributed cache.
+
+```csharp
+using Microsoft.AspNetCore.DataProtection;
+using Recrovit.AspNetCore.Authentication.OpenIdConnect.Configuration;
+
+builder.Services.AddOidcAuthenticationInfrastructure(
+    builder.Configuration,
+    builder.Environment,
+    dataProtection => dataProtection
+        .SetApplicationName("Orders.Production")
+        .PersistKeysToFileSystem(new DirectoryInfo("/shared/dpkeys"))
+        .ProtectKeysWithCertificate(keyRingCertificate));
+```
+
+Use this registration instead of, not in addition to, `builder.AddRecrovitOpenIdConnectInfrastructure()`. In Blazor hosts, also call `builder.Services.AddCascadingAuthenticationState()` to provide cascading authentication state to components; the higher-level builder extension normally performs this registration. The callback overload already registers antiforgery services. During certificate rotation, retain and configure access to previous decryption certificates as long as existing key-ring entries require them. The earlier DPAPI example is appropriate for a compatible Windows single-machine deployment, not a general cross-node solution.
+
+For external key management or provider-specific key storage (such as a cloud KMS or a shared database), install the appropriate ASP.NET Core Data Protection extensions in the host and configure them through the callback or host-level registration. The base package does not provide external storage/KMS implementations.
+
+### Custom token stores and multi-instance coordination
+
+`TokenCache:DeploymentMode` defaults to `SingleInstance`. In `MultiInstance` mode, startup rejects the built-in process-local `UserRefreshLockProvider` and the built-in `DistributedDownstreamUserTokenStore`, which does not provide atomic cross-node compare-and-swap. A shared `IDistributedCache` alone does not satisfy this requirement.
+
+- Register a custom `IDownstreamUserTokenStore` and `IOidcSessionStateStore` backed by the same complete, versioned session state. The default token provider requires its token store to implement both interfaces, including when constructed directly in a single-instance host.
+- Implement `IOidcSessionStateStore.TryCompareAndSwapSessionStateAsync(...)` as an atomic operation across nodes for multi-instance deployments. A best-effort read-then-write over a shared cache is not sufficient. Preserve token rotation, session deletion and concurrent refresh semantics.
+- Register a cross-node `IOidcSessionRefreshLockProvider` that coordinates refreshes for one authenticated local session for the entire lease. Its `IOidcSessionRefreshLockLease` must expose stable owner and expiry metadata. `TokenCache:RefreshLockLeaseSeconds` configures the refresh lease duration (30 seconds by default); the built-in in-process lock uses semaphore ownership and does not expire its local lease by time.
+- Use a consistent cache prefix, HMAC secret, Data Protection application name, key repository, and encryption/decryption keys across all instances of the same deployment.
+
+When replacing the default registrations, ensure both token-store interfaces resolve the same custom store and the refresh-lock interface resolves the custom distributed provider. The package's process-local session coordination remains an internal detail, not a public extension point or a substitute for cross-node coordination.
+
+## Documentation
+
+- [RecroGrid Framework](https://recrogridframework.com/)
+- [Documentation](https://recrovit.github.io/recrogrid-framework-docs/)
+- [API Reference](https://recrovit.github.io/recrogrid-framework-docs/api-reference/latest/api/)
